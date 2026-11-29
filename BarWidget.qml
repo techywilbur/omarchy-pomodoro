@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "PomoModel.js" as Pomo
 
@@ -32,8 +33,8 @@ BarWidget {
   readonly property int todayCount: ready ? pomo.todayCount : 0
   readonly property int todayMinutes: ready ? pomo.todayMinutes : 0
 
-  readonly property color accent: Color.accent
-  readonly property color fg: bar ? bar.foreground : Color.foreground
+  readonly property color accent: Commons.Color.accent
+  readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
   readonly property bool focusRunning: phase === "focus" && running
 
   readonly property string barText: {
@@ -84,7 +85,7 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: root.vertical ? root.icon : root.barText
-    foreground: root.focusRunning ? root.accent : (root.bar ? root.bar.barForeground : Color.foreground)
+    foreground: root.focusRunning ? root.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
     dimmed: root.paused
     useActiveColor: false
     tooltipText: root.tooltip

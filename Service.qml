@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "PomoModel.js" as Pomo
 
@@ -430,8 +431,8 @@ Item {
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
       exclusionMode: ExclusionMode.Ignore
 
-      readonly property color fg: Color.foreground
-      readonly property color accent: Color.accent
+      readonly property color fg: Commons.Color.foreground
+      readonly property color accent: Commons.Color.accent
       readonly property string fontFamily: Style.font.family
       readonly property int ringSize: Math.round(Math.min(win.width, win.height) * 0.36)
       readonly property int ringStroke: Math.max(4, Math.round(ringSize * 0.02))
