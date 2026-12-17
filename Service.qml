@@ -69,7 +69,6 @@ Item {
 
   readonly property bool dndWanted: config.dnd && phase === "focus" && running
   readonly property bool overlayVisible: hydrated && config.overlay && !overlayDismissed && (isBreak || phase === "ready")
-  readonly property var notificationService: shell && typeof shell.serviceFor === "function" ? shell.serviceFor("omarchy.notifications") : null
 
   // ------------------------------------------------------------------ engine
 
@@ -230,18 +229,35 @@ Item {
 
   onDndWantedChanged: syncDnd()
 
+  // Omarchy 4.6 exposes notifications to other plugins through IPC.
+  // Serialize transitions so a quick pause can undo an in-flight start.
   function syncDnd() {
-    var svc = notificationService
-    if (!svc || typeof svc.setDoNotDisturb !== "function") return
-    if (dndWanted && !dndApplied) {
-      dndBefore = !!svc.doNotDisturb
-      svc.setDoNotDisturb(true)
-      dndApplied = true
-      persist()
-    } else if (!dndWanted && dndApplied) {
-      svc.setDoNotDisturb(dndBefore)
-      dndApplied = false
-      persist()
+    if (!hydrated || dndChange.running || dndWanted === dndApplied) return
+    dndChange.enabling = dndWanted
+    dndChange.running = true
+  }
+
+  Process {
+    id: dndChange
+    property bool enabling: false
+    command: ["timeout", "4", "bash", "-c",
+      'if [[ "$1" == focus ]]; then ' +
+      '  before=$(omarchy-shell notifications isDnd) || exit 1; ' +
+      '  [[ "$before" == on || "$before" == off ]] || exit 1; ' +
+      '  after=$(omarchy-shell notifications setDnd on) || exit 1; [[ "$after" == on ]] || exit 1; ' +
+      '  echo "$before"; ' +
+      'else after=$(omarchy-shell notifications setDnd "$1") || exit 1; [[ "$after" == "$1" ]] && echo "$after"; fi',
+      "_", enabling ? "focus" : (root.dndBefore ? "on" : "off")]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        const value = text.trim()
+        if (value !== "on" && value !== "off") return
+        if (dndChange.enabling) root.dndBefore = value === "on"
+        root.dndApplied = dndChange.enabling
+        root.persist()
+        Qt.callLater(root.syncDnd)
+      }
     }
   }
 
