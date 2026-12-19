@@ -52,6 +52,7 @@ Item {
   property int todayCount: 0
   property int todayMinutes: 0
   property bool dndBefore: false
+  property bool dndSaved: false
   property bool dndApplied: false
   property bool overlayDismissed: false
   property int tipIndex: 0
@@ -69,7 +70,6 @@ Item {
 
   readonly property bool dndWanted: config.dnd && phase === "focus" && running
   readonly property bool overlayVisible: hydrated && config.overlay && !overlayDismissed && (isBreak || phase === "ready")
-  readonly property var notificationService: shell && typeof shell.serviceFor === "function" ? shell.serviceFor("omarchy.notifications") : null
 
   // ------------------------------------------------------------------ engine
 
@@ -230,18 +230,41 @@ Item {
 
   onDndWantedChanged: syncDnd()
 
+  // Save the original setting before requesting a change. The shell may
+  // apply it even if the reply never arrives, so retries must not reread it.
+  readonly property bool dndPending: hydrated && (dndWanted ? !dndApplied : dndSaved)
+
   function syncDnd() {
-    var svc = notificationService
-    if (!svc || typeof svc.setDoNotDisturb !== "function") return
-    if (dndWanted && !dndApplied) {
-      dndBefore = !!svc.doNotDisturb
-      svc.setDoNotDisturb(true)
-      dndApplied = true
-      persist()
-    } else if (!dndWanted && dndApplied) {
-      svc.setDoNotDisturb(dndBefore)
-      dndApplied = false
-      persist()
+    if (!dndPending || dndChange.running) return
+    dndChange.action = !dndSaved ? "read" : dndWanted ? "enable" : "restore"
+    if (!dndWanted) dndApplied = false
+    dndChange.running = true
+  }
+
+  Process {
+    id: dndChange
+    property string action: "read"
+    readonly property string targetState: action === "enable" || root.dndBefore ? "on" : "off"
+    command: ["timeout", "4", "omarchy-shell", "notifications"].concat(
+      action === "read" ? ["isDnd"] : ["setDnd", targetState])
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        const value = text.trim()
+        if (value !== "on" && value !== "off") return
+        if (dndChange.action === "read") {
+          if (!root.dndWanted) return
+          root.dndBefore = value === "on"
+          root.dndSaved = true
+          root.dndApplied = root.dndBefore
+        } else {
+          if (value !== dndChange.targetState) return
+          root.dndApplied = dndChange.action === "enable"
+          root.dndSaved = root.dndApplied
+        }
+        root.persist()
+        Qt.callLater(root.syncDnd)
+      }
     }
   }
 
@@ -250,7 +273,7 @@ Item {
   Timer {
     interval: 2000
     repeat: true
-    running: root.hydrated && root.dndWanted !== root.dndApplied
+    running: root.dndPending
     onTriggered: root.syncDnd()
   }
 
@@ -285,7 +308,8 @@ Item {
       version: 1, phase: phase, readyNext: readyNext, running: running,
       endsAt: endsAt, remainingMs: remainingMs, plannedMs: plannedMs,
       cyclesDone: cyclesDone, day: day, todayCount: todayCount, todayMinutes: todayMinutes,
-      dndBefore: dndBefore, dndApplied: dndApplied, tipIndex: tipIndex
+      // The existing on-disk flag means we owe the user a restore.
+      dndBefore: dndBefore, dndApplied: dndSaved, tipIndex: tipIndex
     }, null, 2) + "\n")
   }
 
@@ -302,7 +326,7 @@ Item {
     cyclesDone = Number(s.cyclesDone || 0)
     tipIndex = Number(s.tipIndex || 0)
     dndBefore = !!s.dndBefore
-    dndApplied = !!s.dndApplied
+    dndSaved = !!s.dndApplied
 
     var p = String(s.phase || "idle")
     if (p === "focus" || p === "short" || p === "long") {
