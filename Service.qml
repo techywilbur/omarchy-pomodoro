@@ -52,6 +52,7 @@ Item {
   property int todayCount: 0
   property int todayMinutes: 0
   property bool dndBefore: false
+  property bool dndSaved: false
   property bool dndApplied: false
   property bool overlayDismissed: false
   property int tipIndex: 0
@@ -229,32 +230,38 @@ Item {
 
   onDndWantedChanged: syncDnd()
 
-  // Omarchy 4.6 exposes notifications to other plugins through IPC.
-  // Serialize transitions so a quick pause can undo an in-flight start.
+  // Save the original setting before requesting a change. The shell may
+  // apply it even if the reply never arrives, so retries must not reread it.
+  readonly property bool dndPending: hydrated && (dndWanted ? !dndApplied : dndSaved)
+
   function syncDnd() {
-    if (!hydrated || dndChange.running || dndWanted === dndApplied) return
-    dndChange.enabling = dndWanted
+    if (!dndPending || dndChange.running) return
+    dndChange.action = !dndSaved ? "read" : dndWanted ? "enable" : "restore"
+    if (!dndWanted) dndApplied = false
     dndChange.running = true
   }
 
   Process {
     id: dndChange
-    property bool enabling: false
-    command: ["timeout", "4", "bash", "-c",
-      'if [[ "$1" == focus ]]; then ' +
-      '  before=$(omarchy-shell notifications isDnd) || exit 1; ' +
-      '  [[ "$before" == on || "$before" == off ]] || exit 1; ' +
-      '  after=$(omarchy-shell notifications setDnd on) || exit 1; [[ "$after" == on ]] || exit 1; ' +
-      '  echo "$before"; ' +
-      'else after=$(omarchy-shell notifications setDnd "$1") || exit 1; [[ "$after" == "$1" ]] && echo "$after"; fi',
-      "_", enabling ? "focus" : (root.dndBefore ? "on" : "off")]
+    property string action: "read"
+    readonly property string targetState: action === "enable" || root.dndBefore ? "on" : "off"
+    command: ["timeout", "4", "omarchy-shell", "notifications"].concat(
+      action === "read" ? ["isDnd"] : ["setDnd", targetState])
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
         const value = text.trim()
         if (value !== "on" && value !== "off") return
-        if (dndChange.enabling) root.dndBefore = value === "on"
-        root.dndApplied = dndChange.enabling
+        if (dndChange.action === "read") {
+          if (!root.dndWanted) return
+          root.dndBefore = value === "on"
+          root.dndSaved = true
+          root.dndApplied = root.dndBefore
+        } else {
+          if (value !== dndChange.targetState) return
+          root.dndApplied = dndChange.action === "enable"
+          root.dndSaved = root.dndApplied
+        }
         root.persist()
         Qt.callLater(root.syncDnd)
       }
@@ -266,7 +273,7 @@ Item {
   Timer {
     interval: 2000
     repeat: true
-    running: root.hydrated && root.dndWanted !== root.dndApplied
+    running: root.dndPending
     onTriggered: root.syncDnd()
   }
 
@@ -301,7 +308,8 @@ Item {
       version: 1, phase: phase, readyNext: readyNext, running: running,
       endsAt: endsAt, remainingMs: remainingMs, plannedMs: plannedMs,
       cyclesDone: cyclesDone, day: day, todayCount: todayCount, todayMinutes: todayMinutes,
-      dndBefore: dndBefore, dndApplied: dndApplied, tipIndex: tipIndex
+      // The existing on-disk flag means we owe the user a restore.
+      dndBefore: dndBefore, dndApplied: dndSaved, tipIndex: tipIndex
     }, null, 2) + "\n")
   }
 
@@ -318,7 +326,7 @@ Item {
     cyclesDone = Number(s.cyclesDone || 0)
     tipIndex = Number(s.tipIndex || 0)
     dndBefore = !!s.dndBefore
-    dndApplied = !!s.dndApplied
+    dndSaved = !!s.dndApplied
 
     var p = String(s.phase || "idle")
     if (p === "focus" || p === "short" || p === "long") {
